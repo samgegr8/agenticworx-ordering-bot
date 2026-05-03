@@ -1,0 +1,186 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  OrderBot AU - Connect Stack (Phase 0 Placeholder).
+  Amazon Connect resources are provisioned manually in the AWS Console during
+  Phase 1. This stack exists solely to document the required manual steps and
+  record the Connect instance ARN as a parameter so downstream stacks can
+  reference it via Fn::ImportValue once Phase 1 is complete.
+
+Metadata:
+  ConnectSetupInstructions:
+    Phase: 1
+    ArchitectureDecisionPending: >
+      Lex vs KVS streaming — not yet decided, do not implement until confirmed
+      by product owner. The two approaches have fundamentally different latency,
+      cost, and NLU accuracy trade-offs for Australian English accents:
+        - Amazon Lex: managed ASR+NLU, lower ops overhead, higher per-utterance
+          cost, limited to Lex slot types for ordering intent recognition.
+        - KVS (Kinesis Video Streams) streaming: raw audio → Lambda → Bedrock
+          for transcription and intent, lowest latency, highest flexibility,
+          requires custom VAD (voice activity detection) implementation.
+      Do NOT implement either path until the product owner confirms the choice.
+      Tag the deciding Jira ticket on this comment when resolved.
+    ManualSteps:
+      - Step: 1
+        Title: Create or identify a Connect instance
+        Detail: >
+          In the AWS Console → Amazon Connect, create a new instance or
+          identify an existing one in ap-southeast-2. Note the instance ARN
+          (format: arn:aws:connect:ap-southeast-2:<account>:instance/<uuid>).
+          Re-deploy this stack with ConnectInstanceArn set to that value.
+      - Step: 2
+        Title: Claim an Australian phone number
+        Detail: >
+          In Connect → Phone numbers → Claim a number. Select Australia (+61).
+          Claim an SMS-capable DID (Direct Inward Dial) number. Note the
+          phone number ARN from the Connect console (Phone Number ARN field).
+          Numbers available: +61 2 (NSW/ACT), +61 3 (VIC/TAS), +61 7 (QLD),
+          +61 8 (WA/SA/NT). Choose the state matching your primary market.
+      - Step: 3
+        Title: Note instance ARN and phone number ARN
+        Detail: >
+          Record both values in AWS Systems Manager Parameter Store under
+          /orderbot/<environment>/connect_instance_arn and
+          /orderbot/<environment>/connect_phone_number_arn so the lambda-stack
+          and connect-stack can reference them without hard-coding.
+      - Step: 4
+        Title: Enable Contact Lens
+        Detail: >
+          In Connect instance settings → Contact Lens, enable real-time and
+          post-call analytics. This provides sentiment analysis and PII
+          redaction in call transcripts. Required for AU Privacy Act compliance
+          (call recording consent and access obligations).
+      - Step: 5
+        Title: Create a Contact Flow
+        Detail: >
+          In Connect → Contact flows, create a new inbound contact flow named
+          OrderBot-<Environment>-InboundFlow. At minimum the flow must:
+            a) Play a welcome prompt (Australian English / en-AU voice).
+            b) Invoke the call-handler Lambda (see Step 7 before this).
+            c) Handle the Lambda response attributes to branch on intent.
+            d) Play order-confirmation or error prompts as returned by Lambda.
+            e) Disconnect gracefully.
+          Export the flow JSON and commit it to /infra/connect-flows/ for IaC
+          in Phase 2.
+      - Step: 6
+        Title: Set up a Queue and Routing Profile
+        Detail: >
+          Create a queue named OrderBot-<Environment>-Queue. Create a routing
+          profile named OrderBot-<Environment>-RoutingProfile and assign the
+          queue to it. Even for fully-automated flows a queue is required for
+          any human-escalation path. Assign at least one agent (or a dummy
+          agent for dev) so Connect does not reject the routing profile.
+      - Step: 7
+        Title: Add call-handler Lambda as an allowed Lambda function in Connect
+        Detail: >
+          In Connect instance settings → Flows → AWS Lambda, add the
+          call-handler Lambda function ARN exported from the lambda-stack
+          (OrderBot-<Environment>-CallHandlerFunctionArn). Connect requires
+          explicit allowlisting before a contact flow can invoke a Lambda.
+          The resource-based policy granting Connect invoke permission is added
+          automatically when you associate via the console, but you must also
+          add it manually if deploying programmatically:
+            aws lambda add-permission \
+              --function-name orderbot-call-handler-<env> \
+              --statement-id ConnectInvoke \
+              --action lambda:InvokeFunction \
+              --principal connect.amazonaws.com \
+              --source-arn <connect-instance-arn>
+      - Step: 8
+        Title: Associate phone number with Contact Flow
+        Detail: >
+          In Connect → Phone numbers, select the claimed AU number and associate
+          it with the OrderBot-<Environment>-InboundFlow contact flow created in
+          Step 5. After association, test by dialling the number — you should
+          hear the welcome prompt.
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment
+
+  ConnectInstanceArn:
+    Type: String
+    Default: PLACEHOLDER
+    Description: >
+      ARN of the Amazon Connect instance in ap-southeast-2.
+      Format: arn:aws:connect:ap-southeast-2:<account-id>:instance/<instance-id>.
+      Set to PLACEHOLDER until Phase 1 manual setup is complete (see Metadata
+      ConnectSetupInstructions for the full step-by-step guide).
+
+# No resources are created in Phase 0.
+# All Connect resources are provisioned manually via the AWS Console in Phase 1.
+# This stack will gain CloudFormation-managed Connect resources in Phase 2 once
+# the Lex vs KVS streaming architecture decision has been confirmed by the
+# product owner (see Metadata.ConnectSetupInstructions.ArchitectureDecisionPending).
+Resources:
+  # Phase 0: intentionally empty.
+  # A single SSM parameter is created here so this stack has at least one
+  # resource (CloudFormation requires at least one resource per template) and
+  # so the Connect instance ARN is available to other stacks via ImportValue
+  # before Connect resources are fully automated in Phase 2.
+  ConnectInstanceArnParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/connect_instance_arn'
+      Type: String
+      Value: !Ref ConnectInstanceArn
+      Description: >
+        Amazon Connect instance ARN for the OrderBot AU deployment.
+        Updated manually after completing Phase 1 Connect console setup.
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+        Phase: '0-placeholder'
+
+Outputs:
+
+  ConnectInstanceArn:
+    Description: >
+      STEP 1 — Create/identify a Connect instance in ap-southeast-2 and set
+      this parameter to the instance ARN. Re-deploy this stack to propagate.
+    Value: !Ref ConnectInstanceArn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-ConnectInstanceArn'
+
+  PhoneNumberClaimInstructions:
+    Description: >
+      STEP 2 — Claim an Australian (+61) SMS-capable phone number in the Connect
+      console under Phone numbers → Claim a number. Select country: Australia.
+      Record the phone number ARN for use in the Contact Flow association (Step 8).
+    Value: 'See Metadata.ConnectSetupInstructions.ManualSteps[1] in this template'
+
+  ContactLensInstructions:
+    Description: >
+      STEP 4 — Enable Contact Lens in the Connect instance settings for real-time
+      sentiment analysis and PII redaction (required for AU Privacy Act compliance).
+    Value: 'See Metadata.ConnectSetupInstructions.ManualSteps[3] in this template'
+
+  ContactFlowInstructions:
+    Description: >
+      STEP 5 — Create the inbound contact flow named
+      OrderBot-<Environment>-InboundFlow. The flow must invoke the call-handler
+      Lambda and branch on Lambda response attributes. Export the flow JSON to
+      /infra/connect-flows/ for Phase 2 IaC.
+    Value: 'See Metadata.ConnectSetupInstructions.ManualSteps[4] in this template'
+
+  LambdaAllowlistInstructions:
+    Description: >
+      STEP 7 — Before the Contact Flow can invoke the call-handler Lambda, you
+      must allowlist it in Connect instance settings → Flows → AWS Lambda.
+      Add the ARN exported as OrderBot-<Environment>-CallHandlerFunctionArn.
+    Value: 'See Metadata.ConnectSetupInstructions.ManualSteps[6] in this template'
+
+  PhoneAssociationInstructions:
+    Description: >
+      STEP 8 — Associate the claimed AU phone number with the Contact Flow.
+      After association, dial the number to confirm the welcome prompt plays.
+    Value: 'See Metadata.ConnectSetupInstructions.ManualSteps[7] in this template'
+
+  ArchitectureDecisionRequired:
+    Description: >
+      BLOCKING — Lex vs KVS streaming architecture decision is PENDING product
+      owner confirmation. Do NOT implement either path until confirmed. See
+      Metadata.ConnectSetupInstructions.ArchitectureDecisionPending for details.
+    Value: 'PENDING: Lex vs KVS streaming — awaiting product owner confirmation'

@@ -1,0 +1,284 @@
+{
+  "tenant_id": "thai_demo",
+  "business_name": "Bangkok Kitchen",
+  "business_type": "thai",
+  "phone_number": "+61398001236",
+  "timezone": "Australia/Melbourne",
+  "languages": ["en-AU"],
+  "greeting_template": "Thanks for calling {business_name}, Footscray. What can I get for you today?",
+  "closing_template": "Thanks for your order! We'll have that ready for you shortly. Enjoy your meal — goodbye!",
+  "hold_phrase": "One moment please.",
+  "menu": [
+    {
+      "id": "entrees",
+      "name": "Entrees",
+      "items": [
+        {
+          "id": "spring-rolls",
+          "name": "Spring Rolls (4 pieces)",
+          "aliases": ["veg spring rolls", "fried spring rolls"],
+          "price_aud": 9.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "vegan"],
+          "available": true
+        },
+        {
+          "id": "satay-chicken",
+          "name": "Satay Chicken Skewers (4 pieces)",
+          "aliases": ["chicken satay", "satay skewers"],
+          "price_aud": 13.00,
+          "available_modifiers": [],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        },
+        {
+          "id": "fish-cakes",
+          "name": "Thai Fish Cakes (4 pieces)",
+          "aliases": ["tod mun pla", "fish cake"],
+          "price_aud": 12.00,
+          "available_modifiers": [],
+          "dietary_flags": [],
+          "available": true
+        },
+        {
+          "id": "tom-yum-soup",
+          "name": "Tom Yum Soup",
+          "aliases": ["tom yum", "thai soup"],
+          "price_aud": 14.00,
+          "available_modifiers": ["protein-chicken", "protein-prawn", "protein-tofu"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "noodles-and-rice",
+      "name": "Noodles & Rice",
+      "items": [
+        {
+          "id": "pad-thai",
+          "name": "Pad Thai",
+          "aliases": ["phat thai"],
+          "price_aud": 19.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": [],
+          "available": true
+        },
+        {
+          "id": "pad-see-ew",
+          "name": "Pad See Ew",
+          "aliases": ["pad see ew", "stir fried noodles"],
+          "price_aud": 19.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": [],
+          "available": true
+        },
+        {
+          "id": "fried-rice",
+          "name": "Fried Rice",
+          "aliases": ["thai fried rice", "khao phad"],
+          "price_aud": 18.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": [],
+          "available": true
+        },
+        {
+          "id": "pad-krapow",
+          "name": "Pad Krapow",
+          "aliases": ["basil stir fry", "pad kra pao", "holy basil stir fry"],
+          "price_aud": 19.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "curries",
+      "name": "Curries",
+      "items": [
+        {
+          "id": "green-curry",
+          "name": "Green Curry",
+          "aliases": ["kaeng khiao wan"],
+          "price_aud": 21.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        },
+        {
+          "id": "red-curry",
+          "name": "Red Curry",
+          "aliases": ["kaeng phet"],
+          "price_aud": 21.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        },
+        {
+          "id": "massaman-curry",
+          "name": "Massaman Curry",
+          "aliases": ["massaman"],
+          "price_aud": 22.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        },
+        {
+          "id": "panang-curry",
+          "name": "Panang Curry",
+          "aliases": ["panaeng curry"],
+          "price_aud": 22.00,
+          "available_modifiers": ["protein-chicken", "protein-beef", "protein-prawn", "protein-tofu", "protein-veg", "spice-1", "spice-2", "spice-3", "spice-4", "spice-5"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "drinks",
+      "name": "Drinks",
+      "items": [
+        {
+          "id": "thai-iced-tea-glass",
+          "name": "Thai Iced Tea (Glass)",
+          "aliases": ["thai tea glass", "cha yen glass"],
+          "price_aud": 5.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "thai-iced-tea-jar",
+          "name": "Thai Iced Tea (Jar)",
+          "aliases": ["thai tea jar", "cha yen jar"],
+          "price_aud": 8.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "coconut-water",
+          "name": "Coconut Water",
+          "aliases": ["coconut drink"],
+          "price_aud": 5.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegan", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "lychee-soda",
+          "name": "Lychee Soda",
+          "aliases": ["lychee drink"],
+          "price_aud": 5.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegan"],
+          "available": true
+        },
+        {
+          "id": "chang-beer",
+          "name": "Chang Beer",
+          "aliases": ["chang", "thai beer"],
+          "price_aud": 8.00,
+          "available_modifiers": [],
+          "dietary_flags": [],
+          "available": true
+        }
+      ]
+    }
+  ],
+  "modifiers": [
+    {
+      "id": "spice-1",
+      "name": "Spice Level 1 (Very Mild)",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-2",
+      "name": "Spice Level 2 (Mild)",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-3",
+      "name": "Spice Level 3 (Medium)",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-4",
+      "name": "Spice Level 4 (Hot)",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-5",
+      "name": "Spice Level 5 (Thai Hot)",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "protein-chicken",
+      "name": "Chicken",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "protein-beef",
+      "name": "Beef",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "protein-prawn",
+      "name": "Prawn",
+      "price_aud": 2.00,
+      "available": true
+    },
+    {
+      "id": "protein-tofu",
+      "name": "Tofu",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "protein-veg",
+      "name": "Vegetarian (no protein)",
+      "price_aud": 0.00,
+      "available": true
+    }
+  ],
+  "upsell_rules": [
+    {
+      "trigger_item_ids": ["green-curry", "red-curry", "massaman-curry", "panang-curry", "pad-thai", "pad-see-ew", "fried-rice", "pad-krapow"],
+      "suggest_item_id": "spring-rolls",
+      "phrase": "Would you like to add some spring rolls or satay skewers to start?"
+    }
+  ],
+  "hours_of_operation": {
+    "schedule": {
+      "monday":    "11:00-22:00",
+      "tuesday":   "11:00-22:00",
+      "wednesday": "11:00-22:00",
+      "thursday":  "11:00-22:00",
+      "friday":    "11:00-22:00",
+      "saturday":  "11:00-22:00",
+      "sunday":    "11:00-22:00"
+    },
+    "timezone": "Australia/Melbourne"
+  },
+  "holiday_overrides": {},
+  "order_delivery_method": "sms",
+  "order_destination": "+61398001236",
+  "escalation_rules": [
+    {
+      "trigger": "customer_request",
+      "action": "transfer_to_human",
+      "destination": "+61398001236"
+    }
+  ],
+  "model_id": null,
+  "model_temperature": 0.3,
+  "feature_flags": {}
+}

@@ -1,0 +1,347 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orderbot-au/schemas/business_config.json",
+  "title": "BusinessConfig",
+  "description": "Configuration object for a single restaurant tenant on the OrderBot AU platform. Maps 1:1 to the BusinessConfig Pydantic model in config_loader.py.",
+  "type": "object",
+  "required": ["tenant_id", "business_name", "business_type", "menu"],
+  "additionalProperties": false,
+  "properties": {
+    "tenant_id": {
+      "type": "string",
+      "description": "Unique identifier for this restaurant tenant. Used as the DynamoDB partition key. Use lowercase slugs (e.g. 'pizza_demo').",
+      "minLength": 1
+    },
+    "business_name": {
+      "type": "string",
+      "description": "The trading name of the restaurant as it should be spoken aloud by the AI assistant.",
+      "minLength": 1
+    },
+    "business_type": {
+      "type": "string",
+      "description": "The cuisine or restaurant type. Controls which prompt template is used.",
+      "enum": ["pizza", "indian", "thai", "chinese", "vietnamese", "generic"]
+    },
+    "phone_number": {
+      "type": ["string", "null"],
+      "description": "The inbound phone number for this restaurant in E.164 format (e.g. '+61298001234').",
+      "pattern": "^\\+[1-9]\\d{6,14}$",
+      "default": null
+    },
+    "timezone": {
+      "type": "string",
+      "description": "IANA timezone name for the restaurant's local time. Used for hours-of-operation checks.",
+      "default": "Australia/Sydney",
+      "examples": ["Australia/Sydney", "Australia/Melbourne", "Australia/Brisbane"]
+    },
+    "languages": {
+      "type": "array",
+      "description": "BCP-47 language tags the AI should be able to converse in. The first entry is the default.",
+      "items": {
+        "type": "string",
+        "examples": ["en-AU", "hi", "zh", "vi"]
+      },
+      "minItems": 1,
+      "default": ["en-AU"]
+    },
+    "greeting_template": {
+      "type": "string",
+      "description": "Template for the opening greeting spoken when a call connects. Use the literal placeholder {business_name} which will be substituted at render time.",
+      "default": "Thank you for calling {business_name}. How can I help you today?"
+    },
+    "closing_template": {
+      "type": "string",
+      "description": "Template for the farewell spoken at the end of a call.",
+      "default": "Thank you for your order! We will have it ready shortly. Goodbye!"
+    },
+    "hold_phrase": {
+      "type": "string",
+      "description": "Short phrase spoken while the system pauses (e.g. looking something up).",
+      "default": "One moment please."
+    },
+    "menu": {
+      "type": "array",
+      "description": "Ordered list of menu categories. The AI only offers items present in this list.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/MenuCategory"
+      }
+    },
+    "modifiers": {
+      "type": "array",
+      "description": "Global pool of modifiers (sizes, spice levels, toppings, proteins, etc.). Items reference modifiers by ID in their available_modifiers list.",
+      "items": {
+        "$ref": "#/definitions/MenuModifier"
+      },
+      "default": []
+    },
+    "upsell_rules": {
+      "type": "array",
+      "description": "Rules that trigger a single upsell suggestion during the order. Only one upsell is made per call.",
+      "items": {
+        "$ref": "#/definitions/UpsellRule"
+      },
+      "default": []
+    },
+    "hours_of_operation": {
+      "oneOf": [
+        { "$ref": "#/definitions/HoursOfOperation" },
+        { "type": "null" }
+      ],
+      "description": "Weekly schedule for the restaurant. If null, the AI makes no claims about opening times.",
+      "default": null
+    },
+    "holiday_overrides": {
+      "type": "object",
+      "description": "Date-specific overrides for the weekly schedule. Keys are ISO dates (YYYY-MM-DD). Values are 'closed' or a time range 'HH:MM-HH:MM'.",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(closed|\\d{2}:\\d{2}-\\d{2}:\\d{2})$"
+      },
+      "default": {}
+    },
+    "order_delivery_method": {
+      "type": "string",
+      "description": "How completed orders are delivered to the restaurant.",
+      "enum": ["sms", "email", "webhook"],
+      "default": "sms"
+    },
+    "order_destination": {
+      "type": ["string", "null"],
+      "description": "The destination for order delivery: E.164 phone for 'sms', email address for 'email', or a URL for 'webhook'.",
+      "default": null
+    },
+    "escalation_rules": {
+      "type": "array",
+      "description": "Rules that govern when and how the AI escalates a call (e.g. to a human, voicemail, or SMS manager).",
+      "items": {
+        "$ref": "#/definitions/EscalationRule"
+      },
+      "default": []
+    },
+    "model_id": {
+      "type": ["string", "null"],
+      "description": "Bedrock model ID to use for this tenant, overriding the platform default set in SSM. If null, the SSM default is used.",
+      "default": null,
+      "examples": ["anthropic.claude-3-haiku-20240307-v1:0", "anthropic.claude-3-5-sonnet-20241022-v2:0"]
+    },
+    "model_temperature": {
+      "type": "number",
+      "description": "Sampling temperature for the model. Lower values produce more deterministic responses.",
+      "minimum": 0.0,
+      "maximum": 1.0,
+      "default": 0.3
+    },
+    "feature_flags": {
+      "type": "object",
+      "description": "Boolean feature flags for this tenant. Keys are flag names; values are true/false.",
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "default": {}
+    },
+    "created_at": {
+      "type": ["string", "null"],
+      "description": "ISO 8601 datetime when this config was first created.",
+      "format": "date-time",
+      "default": null
+    },
+    "updated_at": {
+      "type": ["string", "null"],
+      "description": "ISO 8601 datetime when this config was last modified.",
+      "format": "date-time",
+      "default": null
+    }
+  },
+  "definitions": {
+    "MenuModifier": {
+      "type": "object",
+      "title": "MenuModifier",
+      "description": "A modifier that can be applied to a menu item (e.g. size, spice level, topping, protein choice).",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique modifier identifier as a lowercase slug (e.g. 'size-large', 'spice-hot').",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable modifier name as spoken by the AI (e.g. 'Large', 'Hot').",
+          "minLength": 1
+        },
+        "price_aud": {
+          "type": "number",
+          "description": "Price adjustment in AUD. Positive = surcharge, negative = discount, zero = no change.",
+          "default": 0.0
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether this modifier is currently available for selection.",
+          "default": true
+        }
+      }
+    },
+    "MenuItem": {
+      "type": "object",
+      "title": "MenuItem",
+      "description": "A single orderable item on the menu.",
+      "required": ["id", "name", "price_aud"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique item identifier as a lowercase slug within its category (e.g. 'margherita', 'butter-chicken').",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "The item name as it appears on the menu and should be spoken by the AI.",
+          "minLength": 1
+        },
+        "aliases": {
+          "type": "array",
+          "description": "Alternative names a caller might use to refer to this item (e.g. 'chook pizza' for BBQ Chicken).",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "price_aud": {
+          "type": "number",
+          "description": "Base price of the item in Australian dollars (AUD) before any modifier adjustments.",
+          "minimum": 0
+        },
+        "available_modifiers": {
+          "type": "array",
+          "description": "List of modifier IDs (from the top-level modifiers array) that can be applied to this item.",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "pronunciation": {
+          "type": ["string", "null"],
+          "description": "Optional phonetic spelling for TTS engines that struggle with foreign words (e.g. 'pad tie' for Pad Thai).",
+          "default": null
+        },
+        "dietary_flags": {
+          "type": "array",
+          "description": "Dietary attributes for this item. Use standardised values.",
+          "items": {
+            "type": "string",
+            "enum": ["vegetarian", "vegan", "gluten-free", "halal", "dairy-free", "contains-nuts", "spicy"]
+          },
+          "default": []
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether this item is currently available to order.",
+          "default": true
+        }
+      }
+    },
+    "MenuCategory": {
+      "type": "object",
+      "title": "MenuCategory",
+      "description": "A named grouping of related menu items (e.g. 'Pizzas', 'Sides', 'Drinks').",
+      "required": ["id", "name", "items"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique category identifier as a lowercase slug (e.g. 'pizzas', 'mains-veg').",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "Category display name as it appears on the menu and may be spoken by the AI.",
+          "minLength": 1
+        },
+        "items": {
+          "type": "array",
+          "description": "Ordered list of items in this category.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/MenuItem"
+          }
+        }
+      }
+    },
+    "UpsellRule": {
+      "type": "object",
+      "title": "UpsellRule",
+      "description": "A rule that triggers a single upsell suggestion when specific items are ordered. Only one upsell is made per call.",
+      "required": ["trigger_item_ids", "suggest_item_id", "phrase"],
+      "additionalProperties": false,
+      "properties": {
+        "trigger_item_ids": {
+          "type": "array",
+          "description": "Item IDs that activate this rule when any of them is added to the order.",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "suggest_item_id": {
+          "type": "string",
+          "description": "Item ID of the item to suggest as an upsell.",
+          "minLength": 1
+        },
+        "phrase": {
+          "type": "string",
+          "description": "The exact phrase the AI should speak when making the upsell suggestion. Keep to 25 words or fewer.",
+          "minLength": 1
+        }
+      }
+    },
+    "HoursOfOperation": {
+      "type": "object",
+      "title": "HoursOfOperation",
+      "description": "The restaurant's weekly opening schedule.",
+      "required": ["schedule"],
+      "additionalProperties": false,
+      "properties": {
+        "schedule": {
+          "type": "object",
+          "description": "Day-of-week schedule. Keys are lowercase day names ('monday' through 'sunday'). Values are 'closed', a single range 'HH:MM-HH:MM', or a comma-separated pair of ranges for split trading hours (e.g. '11:30-14:30,17:30-22:00').",
+          "required": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+          "additionalProperties": false,
+          "properties": {
+            "monday":    { "type": "string" },
+            "tuesday":   { "type": "string" },
+            "wednesday": { "type": "string" },
+            "thursday":  { "type": "string" },
+            "friday":    { "type": "string" },
+            "saturday":  { "type": "string" },
+            "sunday":    { "type": "string" }
+          }
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone for interpreting the schedule times. Defaults to Australia/Sydney if omitted.",
+          "default": "Australia/Sydney"
+        }
+      }
+    },
+    "EscalationRule": {
+      "type": "object",
+      "title": "EscalationRule",
+      "description": "Defines what action to take when a specific escalation condition is met during a call.",
+      "required": ["trigger", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "description": "Condition that activates this rule.",
+          "enum": ["no_answer_3_turns", "customer_request", "payment_issue"]
+        },
+        "action": {
+          "type": "string",
+          "description": "Action to take when the trigger fires.",
+          "enum": ["transfer_to_human", "sms_manager", "voicemail"]
+        },
+        "destination": {
+          "type": ["string", "null"],
+          "description": "Target for the action: E.164 phone number for transfers and SMS, or null for voicemail.",
+          "default": null
+        }
+      }
+    }
+  }
+}

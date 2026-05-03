@@ -1,0 +1,658 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'OrderBot AU - Core Stack: DynamoDB, S3, KMS, SSM, IAM policies'
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment
+
+  DefaultModelId:
+    Type: String
+    Default: anthropic.claude-sonnet-4-6
+
+  FallbackModelId:
+    Type: String
+    Default: anthropic.claude-haiku-4-5-20251001
+
+  MenuExtractionModelId:
+    Type: String
+    Default: anthropic.claude-sonnet-4-6
+
+  LanguageDetectionModelId:
+    Type: String
+    Default: anthropic.claude-haiku-4-5-20251001
+
+  DailyBudgetAlertAud:
+    Type: Number
+    Default: 50
+    Description: CloudWatch alarm fires when estimated daily spend exceeds this (AUD)
+
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+
+Resources:
+
+  # ── KMS CMK ────────────────────────────────────────────────────────────────
+  # Single CMK for all PII at rest: DynamoDB, S3, SSM SecureString.
+  # Key rotation enabled; CloudWatch Logs service gets its own Decrypt grant
+  # so log groups encrypted with this key can be read by the service.
+
+  OrderBotKMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub 'OrderBot AU CMK — ${Environment}'
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RootAccountFullControl
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: CloudWatchLogsEncrypt
+            Effect: Allow
+            Principal:
+              Service: !Sub 'logs.${AWS::Region}.amazonaws.com'
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+            Resource: '*'
+            Condition:
+              ArnLike:
+                kms:EncryptionContext:aws:logs:arn: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:*'
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  OrderBotKMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/orderbot-${Environment}'
+      TargetKeyId: !Ref OrderBotKMSKey
+
+  # ── DynamoDB Tables ────────────────────────────────────────────────────────
+  # All tables: PAY_PER_REQUEST, PITR on, KMS CMK encryption.
+  # Partition key is always tenant_id — no cross-tenant leakage possible at the
+  # DynamoDB level (IAM policy can further restrict to a single tenant_id value
+  # for future per-tenant Lambda isolation).
+
+  TenantsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'orderbot-tenants-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref OrderBotKMSKey
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: phone_number
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        # Enables Connect contact-flow to resolve tenant from the dialled number
+        # without a separate PhoneNumberMappings lookup for the common case.
+        - IndexName: phone-number-index
+          KeySchema:
+            - AttributeName: phone_number
+              KeyType: HASH
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes: [tenant_id, business_name, model_id, feature_flags]
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'orderbot-orders-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref OrderBotKMSKey
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: order_id
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: order_id
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        # Query active orders by tenant (e.g., for kitchen display)
+        - IndexName: status-index
+          KeySchema:
+            - AttributeName: tenant_id
+              KeyType: HASH
+            - AttributeName: status
+              KeyType: RANGE
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes: [order_id, created_at, total_amount_aud, customer_phone]
+        # Time-range queries for reporting (today's orders, shift summary)
+        - IndexName: created-at-index
+          KeySchema:
+            - AttributeName: tenant_id
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  CallSessionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'orderbot-call-sessions-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref OrderBotKMSKey
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        - AttributeName: session_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: session_id
+          KeyType: RANGE
+      # Sessions auto-expire: call-handler sets expires_at = now + 2h.
+      # Eliminates orphaned sessions from dropped calls without a cron job.
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  CallLogsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'orderbot-call-logs-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref OrderBotKMSKey
+      AttributeDefinitions:
+        - AttributeName: tenant_id
+          AttributeType: S
+        # SK format: "YYYY-MM-DD#<call_id>" — ISO prefix enables time-range
+        # queries (Query with begins_with) without a GSI.
+        - AttributeName: log_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: tenant_id
+          KeyType: HASH
+        - AttributeName: log_key
+          KeyType: RANGE
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  PhoneNumberMappingsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub 'orderbot-phone-mappings-${Environment}'
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+        KMSMasterKeyId: !Ref OrderBotKMSKey
+      AttributeDefinitions:
+        # E.164 format: +61299991234
+        - AttributeName: phone_number
+          AttributeType: S
+      KeySchema:
+        - AttributeName: phone_number
+          KeyType: HASH
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ── S3 Buckets ─────────────────────────────────────────────────────────────
+  # Account ID suffix prevents name collisions across environments and accounts.
+  # All buckets: versioning on, KMS encryption, all public access blocked.
+
+  AuditLogsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'orderbot-audit-logs-${Environment}-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref OrderBotKMSKey
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          # AU Privacy Act: 7-year retention for financial/operational records.
+          - Id: glacier-after-90d-expire-after-7y
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 90
+                StorageClass: GLACIER
+            ExpirationInDays: 2555
+            NoncurrentVersionExpirationInDays: 30
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  CallRecordingsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'orderbot-call-recordings-${Environment}-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref OrderBotKMSKey
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ia-after-30d-glacier-after-180d-expire-after-1y
+            Status: Enabled
+            Transitions:
+              - TransitionInDays: 30
+                StorageClass: STANDARD_IA
+              - TransitionInDays: 180
+                StorageClass: GLACIER
+            ExpirationInDays: 365
+            NoncurrentVersionExpirationInDays: 30
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  MenuUploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'orderbot-menu-uploads-${Environment}-${AWS::AccountId}'
+      VersioningConfiguration:
+        Status: Enabled
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !Ref OrderBotKMSKey
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          # Keep only current version long-term; old versions pruned after 90d
+          - Id: prune-noncurrent-versions
+            Status: Enabled
+            NoncurrentVersionExpirationInDays: 90
+      CorsConfiguration:
+        # CORS allows the Phase 2 admin portal to upload menus directly to S3.
+        # AllowedOrigins locked down to the portal domain in Phase 2.
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST]
+            AllowedOrigins: ['*']
+            MaxAge: 3000
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ── SSM Parameters ─────────────────────────────────────────────────────────
+  # Model IDs are plain String (not SecureString) — they're not secrets.
+  # The swap-model.sh script updates these without redeploying the stack.
+  # KMS key ARN and bucket names are stored here so lambda-stack can import
+  # them without hard-coding, keeping stacks independently deployable.
+
+  SSMDefaultModelId:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/default_model_id'
+      Type: String
+      Value: !Ref DefaultModelId
+      Description: Default Bedrock model for conversation handling
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SSMFallbackModelId:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/fallback_model_id'
+      Type: String
+      Value: !Ref FallbackModelId
+      Description: Fallback model when primary is unavailable or throttled
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SSMMenuExtractionModelId:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/menu_extraction_model_id'
+      Type: String
+      Value: !Ref MenuExtractionModelId
+      Description: Vision-capable model for extracting menus from images/PDFs
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SSMLanguageDetectionModelId:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/language_detection_model_id'
+      Type: String
+      Value: !Ref LanguageDetectionModelId
+      Description: Fast model for single-token language classification
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  # Runtime-populated params (Lambda writes these after first deploy)
+  SSMKMSKeyArn:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/kms_key_arn'
+      Type: String
+      Value: !GetAtt OrderBotKMSKey.Arn
+      Description: CMK ARN — imported by lambda-stack for KMS Decrypt grants
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SSMAuditLogsBucket:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/audit_logs_bucket'
+      Type: String
+      Value: !Ref AuditLogsBucket
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SSMMenuUploadsBucket:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/menu_uploads_bucket'
+      Type: String
+      Value: !Ref MenuUploadsBucket
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SSMCallRecordingsBucket:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/orderbot/${Environment}/call_recordings_bucket'
+      Type: String
+      Value: !Ref CallRecordingsBucket
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  # ── IAM Managed Policies ───────────────────────────────────────────────────
+  # Policies are exported and attached to Lambda roles in lambda-stack.yaml.
+  # Separating them here means a policy change doesn't require re-deploying
+  # the Lambda stack (IAM propagation is fast; Lambda deploy is slow).
+
+  OrderBotDDBReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub 'OrderBot-DDBRead-${Environment}'
+      Description: Read-only access to all OrderBot DynamoDB tables
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:Query
+              - dynamodb:BatchGetItem
+            Resource:
+              - !GetAtt TenantsTable.Arn
+              - !Sub '${TenantsTable.Arn}/index/*'
+              - !GetAtt OrdersTable.Arn
+              - !Sub '${OrdersTable.Arn}/index/*'
+              - !GetAtt CallSessionsTable.Arn
+              - !Sub '${CallSessionsTable.Arn}/index/*'
+              - !GetAtt CallLogsTable.Arn
+              - !Sub '${CallLogsTable.Arn}/index/*'
+              - !GetAtt PhoneNumberMappingsTable.Arn
+          - Effect: Allow
+            Action:
+              - kms:Decrypt
+              - kms:DescribeKey
+            Resource: !GetAtt OrderBotKMSKey.Arn
+
+  OrderBotDDBWritePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub 'OrderBot-DDBWrite-${Environment}'
+      Description: Write access to OrderBot DynamoDB tables
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:BatchWriteItem
+            Resource:
+              - !GetAtt TenantsTable.Arn
+              - !GetAtt OrdersTable.Arn
+              - !GetAtt CallSessionsTable.Arn
+              - !GetAtt CallLogsTable.Arn
+              - !GetAtt PhoneNumberMappingsTable.Arn
+          - Effect: Allow
+            Action:
+              - kms:GenerateDataKey
+              - kms:Decrypt
+              - kms:DescribeKey
+            Resource: !GetAtt OrderBotKMSKey.Arn
+
+  OrderBotSSMReadPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub 'OrderBot-SSMRead-${Environment}'
+      Description: Read /orderbot/{env}/* SSM parameters
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - ssm:GetParameter
+              - ssm:GetParameters
+              - ssm:GetParametersByPath
+            Resource:
+              !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/orderbot/${Environment}/*'
+
+  OrderBotBedrockPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub 'OrderBot-Bedrock-${Environment}'
+      Description: >-
+        Invoke-only on an explicit allowlist of model ARNs. Adding a new model
+        requires a PR to this policy — prevents runaway cost from an attacker
+        switching to an expensive/unreleased model via SSM parameter tampering.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - bedrock:InvokeModel
+              - bedrock:InvokeModelWithResponseStream
+            Resource:
+              - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-6'
+              - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001'
+              - 'arn:aws:bedrock:*::foundation-model/anthropic.claude-opus-4-7'
+              - 'arn:aws:bedrock:*::foundation-model/amazon.nova-lite-v1:0'
+              - 'arn:aws:bedrock:*::foundation-model/amazon.nova-micro-v1:0'
+              - 'arn:aws:bedrock:*::foundation-model/meta.llama3-70b-instruct-v1:0'
+              - 'arn:aws:bedrock:*::foundation-model/mistral.mistral-large-2402-v1:0'
+              - !Sub 'arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*'
+
+Outputs:
+  # KMS
+  KMSKeyArn:
+    Value: !GetAtt OrderBotKMSKey.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-KMSKeyArn'
+
+  KMSKeyId:
+    Value: !Ref OrderBotKMSKey
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-KMSKeyId'
+
+  # DynamoDB
+  TenantsTableName:
+    Value: !Ref TenantsTable
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-TenantsTable'
+
+  TenantsTableArn:
+    Value: !GetAtt TenantsTable.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-TenantsTableArn'
+
+  OrdersTableName:
+    Value: !Ref OrdersTable
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-OrdersTable'
+
+  OrdersTableArn:
+    Value: !GetAtt OrdersTable.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-OrdersTableArn'
+
+  CallSessionsTableName:
+    Value: !Ref CallSessionsTable
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallSessionsTable'
+
+  CallSessionsTableArn:
+    Value: !GetAtt CallSessionsTable.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallSessionsTableArn'
+
+  CallLogsTableName:
+    Value: !Ref CallLogsTable
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallLogsTable'
+
+  CallLogsTableArn:
+    Value: !GetAtt CallLogsTable.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallLogsTableArn'
+
+  PhoneNumberMappingsTableName:
+    Value: !Ref PhoneNumberMappingsTable
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-PhoneNumberMappingsTable'
+
+  PhoneNumberMappingsTableArn:
+    Value: !GetAtt PhoneNumberMappingsTable.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-PhoneNumberMappingsTableArn'
+
+  # S3
+  AuditLogsBucketName:
+    Value: !Ref AuditLogsBucket
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-AuditLogsBucket'
+
+  CallRecordingsBucketName:
+    Value: !Ref CallRecordingsBucket
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallRecordingsBucket'
+
+  MenuUploadsBucketName:
+    Value: !Ref MenuUploadsBucket
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-MenuUploadsBucket'
+
+  # IAM policies (imported by lambda-stack)
+  DDBReadPolicyArn:
+    Value: !Ref OrderBotDDBReadPolicy
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-DDBReadPolicy'
+
+  DDBWritePolicyArn:
+    Value: !Ref OrderBotDDBWritePolicy
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-DDBWritePolicy'
+
+  SSMReadPolicyArn:
+    Value: !Ref OrderBotSSMReadPolicy
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-SSMReadPolicy'
+
+  BedrockPolicyArn:
+    Value: !Ref OrderBotBedrockPolicy
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-BedrockPolicy'

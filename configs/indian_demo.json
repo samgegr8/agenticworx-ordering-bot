@@ -1,0 +1,275 @@
+{
+  "tenant_id": "indian_demo",
+  "business_name": "Curry House",
+  "business_type": "indian",
+  "phone_number": "+61298001235",
+  "timezone": "Australia/Sydney",
+  "languages": ["en-AU", "hi"],
+  "greeting_template": "Thanks for calling {business_name}, Westmead. How can I help you today?",
+  "closing_template": "Thanks for your order! We'll have it ready soon. Goodbye!",
+  "hold_phrase": "One moment please.",
+  "menu": [
+    {
+      "id": "entrees",
+      "name": "Entrees",
+      "items": [
+        {
+          "id": "samosa",
+          "name": "Samosa (2 pieces)",
+          "aliases": ["samosas"],
+          "price_aud": 8.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "onion-bhaji",
+          "name": "Onion Bhaji (4 pieces)",
+          "aliases": ["onion bhajis", "bhaji"],
+          "price_aud": 9.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "vegan", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "tikka-skewers",
+          "name": "Chicken Tikka Skewers",
+          "aliases": ["tikka skewers", "chicken tikka starter"],
+          "price_aud": 14.00,
+          "available_modifiers": [],
+          "dietary_flags": ["halal", "gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "mains-veg",
+      "name": "Mains - Vegetarian",
+      "items": [
+        {
+          "id": "dal-makhani",
+          "name": "Dal Makhani",
+          "aliases": ["dal", "black lentil curry"],
+          "price_aud": 18.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["vegetarian", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "paneer-butter-masala",
+          "name": "Paneer Butter Masala",
+          "aliases": ["butter paneer", "paneer makhani"],
+          "price_aud": 20.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["vegetarian", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "chana-masala",
+          "name": "Chana Masala",
+          "aliases": ["chickpea curry", "chole"],
+          "price_aud": 18.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["vegetarian", "vegan", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "aloo-gobi",
+          "name": "Aloo Gobi",
+          "aliases": ["potato cauliflower curry"],
+          "price_aud": 17.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["vegetarian", "vegan", "gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "mains-non-veg",
+      "name": "Mains - Non-Vegetarian",
+      "items": [
+        {
+          "id": "butter-chicken",
+          "name": "Butter Chicken",
+          "aliases": ["murgh makhani", "chicken makhani"],
+          "price_aud": 22.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["halal", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "lamb-rogan-josh",
+          "name": "Lamb Rogan Josh",
+          "aliases": ["rogan josh", "lamb curry"],
+          "price_aud": 24.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["halal", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "chicken-tikka-masala",
+          "name": "Chicken Tikka Masala",
+          "aliases": ["tikka masala", "CTM"],
+          "price_aud": 22.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["halal", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "prawn-curry",
+          "name": "Prawn Curry",
+          "aliases": ["king prawn curry", "jhinga curry"],
+          "price_aud": 26.00,
+          "available_modifiers": ["spice-mild", "spice-medium", "spice-hot", "spice-extra-hot"],
+          "dietary_flags": ["gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "breads",
+      "name": "Breads",
+      "items": [
+        {
+          "id": "garlic-naan",
+          "name": "Garlic Naan",
+          "aliases": ["garlic bread naan"],
+          "price_aud": 5.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "plain-naan",
+          "name": "Plain Naan",
+          "aliases": ["naan"],
+          "price_aud": 4.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "roti",
+          "name": "Roti",
+          "aliases": ["chapati"],
+          "price_aud": 3.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "vegan"],
+          "available": true
+        },
+        {
+          "id": "paratha",
+          "name": "Paratha",
+          "aliases": ["stuffed paratha"],
+          "price_aud": 5.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "rice-and-sides",
+      "name": "Rice & Sides",
+      "items": [
+        {
+          "id": "basmati-rice",
+          "name": "Steamed Basmati Rice",
+          "aliases": ["basmati", "rice"],
+          "price_aud": 4.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "vegan", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "raita",
+          "name": "Raita",
+          "aliases": ["yoghurt dip"],
+          "price_aud": 3.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "mango-chutney",
+          "name": "Mango Chutney",
+          "aliases": ["chutney"],
+          "price_aud": 2.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "vegan", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "papadums",
+          "name": "Papadums (4 pieces)",
+          "aliases": ["poppadoms", "papadam"],
+          "price_aud": 4.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "vegan", "gluten-free"],
+          "available": true
+        }
+      ]
+    }
+  ],
+  "modifiers": [
+    {
+      "id": "spice-mild",
+      "name": "Mild",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-medium",
+      "name": "Medium",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-hot",
+      "name": "Hot",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "spice-extra-hot",
+      "name": "Extra Hot",
+      "price_aud": 0.00,
+      "available": true
+    }
+  ],
+  "upsell_rules": [
+    {
+      "trigger_item_ids": [
+        "dal-makhani", "paneer-butter-masala", "chana-masala", "aloo-gobi",
+        "butter-chicken", "lamb-rogan-josh", "chicken-tikka-masala", "prawn-curry"
+      ],
+      "suggest_item_id": "garlic-naan",
+      "phrase": "Would you like some garlic naan or basmati rice to go with that?"
+    }
+  ],
+  "hours_of_operation": {
+    "schedule": {
+      "monday":    "closed",
+      "tuesday":   "11:30-14:30,17:30-22:00",
+      "wednesday": "11:30-14:30,17:30-22:00",
+      "thursday":  "11:30-14:30,17:30-22:00",
+      "friday":    "11:30-14:30,17:30-22:00",
+      "saturday":  "11:30-14:30,17:30-22:00",
+      "sunday":    "11:30-14:30,17:30-22:00"
+    },
+    "timezone": "Australia/Sydney"
+  },
+  "holiday_overrides": {},
+  "order_delivery_method": "sms",
+  "order_destination": "+61298001235",
+  "escalation_rules": [
+    {
+      "trigger": "customer_request",
+      "action": "transfer_to_human",
+      "destination": "+61298001235"
+    }
+  ],
+  "model_id": null,
+  "model_temperature": 0.3,
+  "feature_flags": {}
+}

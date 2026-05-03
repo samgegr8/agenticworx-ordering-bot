@@ -1,0 +1,13 @@
+[run]
+source = lambdas/shared
+
+[report]
+# Exclude streaming paths (Amazon/Mistral) and GSI query branches — integration tests cover these
+exclude_lines =
+    pragma: no cover
+    def invoke_stream
+    if last_evaluated_key is not None
+    if index_name is not None
+    for idx in all_indexes
+    candidate_lambda
+    if candidate_lambda

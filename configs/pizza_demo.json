@@ -1,0 +1,263 @@
+{
+  "tenant_id": "pizza_demo",
+  "business_name": "Tony's Pizza",
+  "business_type": "pizza",
+  "phone_number": "+61298001234",
+  "timezone": "Australia/Sydney",
+  "languages": ["en-AU"],
+  "greeting_template": "Thanks for calling {business_name}, Parramatta's favourite pizza place. What can I get for you today?",
+  "closing_template": "Thanks for your order! We'll have that ready for you shortly. Goodbye!",
+  "hold_phrase": "One moment please.",
+  "menu": [
+    {
+      "id": "pizzas",
+      "name": "Pizzas",
+      "items": [
+        {
+          "id": "margherita",
+          "name": "Margherita",
+          "aliases": ["cheese pizza", "plain pizza"],
+          "price_aud": 16.00,
+          "available_modifiers": ["size-small", "size-medium", "size-large", "size-extra-large", "topping-ham", "topping-pepperoni", "topping-mushroom", "topping-capsicum", "topping-olives", "topping-onion", "topping-pineapple", "topping-anchovies", "topping-spinach", "topping-sundried-tomato"],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "pepperoni",
+          "name": "Pepperoni",
+          "aliases": ["pepperoni pizza"],
+          "price_aud": 18.00,
+          "available_modifiers": ["size-small", "size-medium", "size-large", "size-extra-large", "topping-ham", "topping-mushroom", "topping-capsicum", "topping-olives", "topping-onion", "topping-pineapple", "topping-anchovies", "topping-spinach", "topping-sundried-tomato"],
+          "dietary_flags": [],
+          "available": true
+        },
+        {
+          "id": "bbq-chicken",
+          "name": "BBQ Chicken",
+          "aliases": ["chicken pizza", "BBQ chook"],
+          "price_aud": 20.00,
+          "available_modifiers": ["size-small", "size-medium", "size-large", "size-extra-large", "topping-ham", "topping-mushroom", "topping-capsicum", "topping-olives", "topping-onion", "topping-pineapple", "topping-anchovies", "topping-spinach", "topping-sundried-tomato"],
+          "dietary_flags": [],
+          "available": true
+        },
+        {
+          "id": "vegetarian-supreme",
+          "name": "Vegetarian Supreme",
+          "aliases": ["veg supreme", "veggie supreme"],
+          "price_aud": 19.00,
+          "available_modifiers": ["size-small", "size-medium", "size-large", "size-extra-large", "topping-mushroom", "topping-capsicum", "topping-olives", "topping-onion", "topping-pineapple", "topping-spinach", "topping-sundried-tomato"],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "sides",
+      "name": "Sides",
+      "items": [
+        {
+          "id": "garlic-bread",
+          "name": "Garlic Bread",
+          "aliases": ["garlic loaf"],
+          "price_aud": 6.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "wedges",
+          "name": "Wedges",
+          "aliases": ["potato wedges"],
+          "price_aud": 8.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "drinks",
+      "name": "Drinks",
+      "items": [
+        {
+          "id": "coke",
+          "name": "Coca-Cola",
+          "aliases": ["coke", "cola"],
+          "price_aud": 3.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegan"],
+          "available": true
+        },
+        {
+          "id": "lemonade",
+          "name": "Lemonade",
+          "aliases": ["lemon drink", "lemon squash"],
+          "price_aud": 3.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegan"],
+          "available": true
+        },
+        {
+          "id": "water",
+          "name": "Still Water",
+          "aliases": ["water", "bottled water"],
+          "price_aud": 2.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegan", "gluten-free"],
+          "available": true
+        },
+        {
+          "id": "orange-juice",
+          "name": "Orange Juice",
+          "aliases": ["OJ", "fresh OJ"],
+          "price_aud": 4.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegan", "gluten-free"],
+          "available": true
+        }
+      ]
+    },
+    {
+      "id": "desserts",
+      "name": "Desserts",
+      "items": [
+        {
+          "id": "choc-lava-cake",
+          "name": "Chocolate Lava Cake",
+          "aliases": ["lava cake", "choc lava cake", "molten cake"],
+          "price_aud": 9.00,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian"],
+          "available": true
+        },
+        {
+          "id": "ice-cream",
+          "name": "Ice Cream (2 scoops)",
+          "aliases": ["ice cream", "gelato"],
+          "price_aud": 6.50,
+          "available_modifiers": [],
+          "dietary_flags": ["vegetarian", "gluten-free"],
+          "available": true
+        }
+      ]
+    }
+  ],
+  "modifiers": [
+    {
+      "id": "size-small",
+      "name": "Small",
+      "price_aud": -3.00,
+      "available": true
+    },
+    {
+      "id": "size-medium",
+      "name": "Medium",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "size-large",
+      "name": "Large",
+      "price_aud": 4.00,
+      "available": true
+    },
+    {
+      "id": "size-extra-large",
+      "name": "Extra Large",
+      "price_aud": 7.00,
+      "available": true
+    },
+    {
+      "id": "topping-ham",
+      "name": "Ham",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-pepperoni",
+      "name": "Pepperoni",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-mushroom",
+      "name": "Mushroom",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-capsicum",
+      "name": "Capsicum",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-olives",
+      "name": "Olives",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-onion",
+      "name": "Onion",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-pineapple",
+      "name": "Pineapple",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-anchovies",
+      "name": "Anchovies",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-spinach",
+      "name": "Spinach",
+      "price_aud": 0.00,
+      "available": true
+    },
+    {
+      "id": "topping-sundried-tomato",
+      "name": "Sundried Tomato",
+      "price_aud": 0.00,
+      "available": true
+    }
+  ],
+  "upsell_rules": [
+    {
+      "trigger_item_ids": ["margherita", "pepperoni", "bbq-chicken", "vegetarian-supreme"],
+      "suggest_item_id": "garlic-bread",
+      "phrase": "Would you like some garlic bread to go with that? It's only six dollars."
+    }
+  ],
+  "hours_of_operation": {
+    "schedule": {
+      "monday":    "11:00-21:30",
+      "tuesday":   "11:00-21:30",
+      "wednesday": "11:00-21:30",
+      "thursday":  "11:00-21:30",
+      "friday":    "11:00-22:30",
+      "saturday":  "11:00-22:30",
+      "sunday":    "12:00-21:00"
+    },
+    "timezone": "Australia/Sydney"
+  },
+  "holiday_overrides": {},
+  "order_delivery_method": "sms",
+  "order_destination": "+61298001234",
+  "escalation_rules": [
+    {
+      "trigger": "customer_request",
+      "action": "transfer_to_human",
+      "destination": "+61298001234"
+    }
+  ],
+  "model_id": null,
+  "model_temperature": 0.3,
+  "feature_flags": {}
+}

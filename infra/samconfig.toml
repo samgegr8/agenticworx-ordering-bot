@@ -1,0 +1,68 @@
+version = 0.1
+
+# OrderBot AU — SAM deployment configuration
+# Region: ap-southeast-2 (Sydney) for all environments.
+#
+# IMPORTANT: The s3_bucket values below contain a placeholder suffix.
+# Replace "XXXXXXXXXXXX" with your AWS account ID before the first deploy,
+# or use resolve_s3 = true (already set) to let SAM create and manage the
+# artifact bucket automatically in each environment.
+#
+# Deployment commands:
+#   dev:     sam deploy --config-env dev     --template infra/templates/lambda-stack.yaml
+#   staging: sam deploy --config-env staging --template infra/templates/lambda-stack.yaml
+#   prod:    sam deploy --config-env prod    --template infra/templates/lambda-stack.yaml
+
+[default.global.parameters]
+stack_name = "orderbot-lambda"
+region = "ap-southeast-2"
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+# ── dev ────────────────────────────────────────────────────────────────────────
+
+[dev.build.parameters]
+template = "infra/templates/lambda-stack.yaml"
+
+[dev.deploy.parameters]
+stack_name = "orderbot-lambda-dev"
+s3_prefix = "orderbot-lambda-dev"
+region = "ap-southeast-2"
+capabilities = "CAPABILITY_IAM CAPABILITY_NAMED_IAM"
+parameter_overrides = "Environment=dev LogLevel=DEBUG"
+tags = "Project=OrderBotAU Environment=dev"
+resolve_s3 = true
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+# ── staging ────────────────────────────────────────────────────────────────────
+
+[staging.build.parameters]
+template = "infra/templates/lambda-stack.yaml"
+
+[staging.deploy.parameters]
+stack_name = "orderbot-lambda-staging"
+s3_prefix = "orderbot-lambda-staging"
+region = "ap-southeast-2"
+capabilities = "CAPABILITY_IAM CAPABILITY_NAMED_IAM"
+parameter_overrides = "Environment=staging LogLevel=INFO"
+tags = "Project=OrderBotAU Environment=staging"
+resolve_s3 = true
+confirm_changeset = true
+fail_on_empty_changeset = false
+
+# ── prod ───────────────────────────────────────────────────────────────────────
+
+[prod.build.parameters]
+template = "infra/templates/lambda-stack.yaml"
+
+[prod.deploy.parameters]
+stack_name = "orderbot-lambda-prod"
+s3_prefix = "orderbot-lambda-prod"
+region = "ap-southeast-2"
+capabilities = "CAPABILITY_IAM CAPABILITY_NAMED_IAM"
+parameter_overrides = "Environment=prod LogLevel=WARNING"
+tags = "Project=OrderBotAU Environment=prod"
+resolve_s3 = true
+confirm_changeset = true
+fail_on_empty_changeset = false

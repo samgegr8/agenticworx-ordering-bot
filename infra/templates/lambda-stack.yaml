@@ -1,0 +1,452 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'OrderBot AU - Lambda Stack: Functions, Layer, IAM Roles, DLQs'
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment
+
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues: [DEBUG, INFO, WARNING, ERROR, CRITICAL]
+    Description: Python logging level for all Lambda functions
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Tracing: Active
+    Environment:
+      Variables:
+        ENVIRONMENT: !Ref Environment
+        AWS_ACCOUNT_ID: !Ref AWS::AccountId
+        LOG_LEVEL: !Ref LogLevel
+        POWERTOOLS_SERVICE_NAME: orderbot
+        POWERTOOLS_METRICS_NAMESPACE: orderbot
+
+Resources:
+
+  # ── Shared Lambda Layer ─────────────────────────────────────────────────────
+  # Contains shared utilities in /lambdas/shared: model_provider, logger, etc.
+  # Versioned automatically by SAM on each deploy; Lambdas pin to !Ref so a
+  # failed layer build never silently falls back to an old version.
+
+  SharedLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub 'orderbot-shared-${Environment}'
+      Description: !Sub 'OrderBot AU shared utilities — ${Environment}'
+      ContentUri: ../../lambdas/shared/
+      CompatibleRuntimes:
+        - python3.12
+      RetentionPolicy: Retain
+    Metadata:
+      BuildMethod: makefile
+
+  # ── Dead Letter Queues ──────────────────────────────────────────────────────
+  # One DLQ per async-invoked function. Async failures (EventBridge, SNS) land
+  # here instead of silently disappearing. CloudWatch alarm on DLQ depth is in
+  # monitoring-stack.yaml.
+
+  CallHandlerDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub 'orderbot-call-handler-dlq-${Environment}'
+      MessageRetentionPeriod: 1209600  # 14 days
+      KmsMasterKeyId: !ImportValue
+        Fn::Sub: 'OrderBot-${Environment}-KMSKeyId'
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  MenuLoaderDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub 'orderbot-menu-loader-dlq-${Environment}'
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !ImportValue
+        Fn::Sub: 'OrderBot-${Environment}-KMSKeyId'
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  SmokeTestDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub 'orderbot-smoke-test-dlq-${Environment}'
+      MessageRetentionPeriod: 1209600
+      KmsMasterKeyId: !ImportValue
+        Fn::Sub: 'OrderBot-${Environment}-KMSKeyId'
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ── IAM Roles ───────────────────────────────────────────────────────────────
+  # Each function has its own role for least-privilege. Roles import managed
+  # policy ARNs from core-stack. Basic Lambda execution permissions (CloudWatch
+  # Logs, X-Ray) are inlined here so the stack is self-contained.
+
+  CallHandlerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'orderbot-call-handler-${Environment}'
+      Description: Execution role for the call-handler Lambda
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-DDBReadPolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-DDBWritePolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-SSMReadPolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-BedrockPolicy'
+      Policies:
+        - PolicyName: LambdaBasicExecution
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/orderbot-call-handler-${Environment}:*'
+              - Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: orderbot
+              - Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+        - PolicyName: CallRecordingsS3Write
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:PutObjectAcl
+                Resource:
+                  - !Sub
+                    - 'arn:aws:s3:::${BucketName}/*'
+                    - BucketName: !ImportValue
+                        Fn::Sub: 'OrderBot-${Environment}-CallRecordingsBucket'
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !ImportValue
+                  Fn::Sub: 'OrderBot-${Environment}-KMSKeyArn'
+        - PolicyName: DLQSendMessage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt CallHandlerDLQ.Arn
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  MenuLoaderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'orderbot-menu-loader-${Environment}'
+      Description: Execution role for the menu-loader Lambda
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-DDBReadPolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-DDBWritePolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-SSMReadPolicy'
+      Policies:
+        - PolicyName: LambdaBasicExecution
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/orderbot-menu-loader-${Environment}:*'
+              - Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: orderbot
+              - Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+        - PolicyName: MenuUploadsBucketAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:PutObjectAcl
+                  - s3:ListBucket
+                Resource:
+                  - !Sub
+                    - 'arn:aws:s3:::${BucketName}'
+                    - BucketName: !ImportValue
+                        Fn::Sub: 'OrderBot-${Environment}-MenuUploadsBucket'
+                  - !Sub
+                    - 'arn:aws:s3:::${BucketName}/*'
+                    - BucketName: !ImportValue
+                        Fn::Sub: 'OrderBot-${Environment}-MenuUploadsBucket'
+              - Effect: Allow
+                Action:
+                  - kms:GenerateDataKey
+                  - kms:Decrypt
+                Resource: !ImportValue
+                  Fn::Sub: 'OrderBot-${Environment}-KMSKeyArn'
+        - PolicyName: DLQSendMessage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt MenuLoaderDLQ.Arn
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  SmokeTestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'orderbot-smoke-test-${Environment}'
+      Description: Execution role for the smoke-test Lambda
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-DDBReadPolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-SSMReadPolicy'
+        - !ImportValue
+          Fn::Sub: 'OrderBot-${Environment}-BedrockPolicy'
+      Policies:
+        - PolicyName: LambdaBasicExecution
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/orderbot-smoke-test-${Environment}:*'
+              - Effect: Allow
+                Action:
+                  - cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: orderbot
+              - Effect: Allow
+                Action:
+                  - xray:PutTraceSegments
+                  - xray:PutTelemetryRecords
+                Resource: '*'
+        - PolicyName: DLQSendMessage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:SendMessage
+                Resource: !GetAtt SmokeTestDLQ.Arn
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  # ── Lambda Functions ─────────────────────────────────────────────────────────
+
+  CallHandlerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub 'orderbot-call-handler-${Environment}'
+      Description: 'Handles inbound Amazon Connect contact events and drives the ordering conversation via Bedrock'
+      CodeUri: ../../lambdas/call-handler/
+      Handler: handler.handler
+      MemorySize: 512
+      Timeout: 29
+      Role: !GetAtt CallHandlerRole.Arn
+      Layers:
+        - !Ref SharedLayer
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt CallHandlerDLQ.Arn
+      Environment:
+        Variables:
+          TENANTS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-TenantsTable'
+          ORDERS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-OrdersTable'
+          CALL_SESSIONS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-CallSessionsTable'
+          CALL_LOGS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-CallLogsTable'
+          PHONE_MAPPINGS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-PhoneNumberMappingsTable'
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  MenuLoaderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub 'orderbot-menu-loader-${Environment}'
+      Description: 'Processes menu uploads from S3, extracts structured data via Bedrock vision, and stores in DynamoDB'
+      CodeUri: ../../lambdas/menu-loader/
+      Handler: handler.handler
+      MemorySize: 256
+      Timeout: 60
+      Role: !GetAtt MenuLoaderRole.Arn
+      Layers:
+        - !Ref SharedLayer
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt MenuLoaderDLQ.Arn
+      Environment:
+        Variables:
+          TENANTS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-TenantsTable'
+          MENU_UPLOADS_BUCKET: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-MenuUploadsBucket'
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+  SmokeTestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub 'orderbot-smoke-test-${Environment}'
+      Description: 'Post-deploy smoke test: validates DynamoDB connectivity, SSM parameter reads, and Bedrock invocation'
+      CodeUri: ../../lambdas/smoke-test/
+      Handler: handler.handler
+      MemorySize: 256
+      Timeout: 30
+      Role: !GetAtt SmokeTestRole.Arn
+      Layers:
+        - !Ref SharedLayer
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt SmokeTestDLQ.Arn
+      Environment:
+        Variables:
+          TENANTS_TABLE: !ImportValue
+            Fn::Sub: 'OrderBot-${Environment}-TenantsTable'
+      Tags:
+        Project: OrderBotAU
+        Environment: !Ref Environment
+
+Outputs:
+
+  SharedLayerArn:
+    Description: ARN of the OrderBot shared Python layer
+    Value: !Ref SharedLayer
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-SharedLayerArn'
+
+  CallHandlerFunctionArn:
+    Description: ARN of the call-handler Lambda function
+    Value: !GetAtt CallHandlerFunction.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallHandlerFunctionArn'
+
+  CallHandlerFunctionName:
+    Description: Name of the call-handler Lambda function
+    Value: !Ref CallHandlerFunction
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallHandlerFunctionName'
+
+  MenuLoaderFunctionArn:
+    Description: ARN of the menu-loader Lambda function
+    Value: !GetAtt MenuLoaderFunction.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-MenuLoaderFunctionArn'
+
+  MenuLoaderFunctionName:
+    Description: Name of the menu-loader Lambda function
+    Value: !Ref MenuLoaderFunction
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-MenuLoaderFunctionName'
+
+  SmokeTestFunctionArn:
+    Description: ARN of the smoke-test Lambda function
+    Value: !GetAtt SmokeTestFunction.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-SmokeTestFunctionArn'
+
+  SmokeTestFunctionName:
+    Description: Name of the smoke-test Lambda function
+    Value: !Ref SmokeTestFunction
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-SmokeTestFunctionName'
+
+  CallHandlerDLQArn:
+    Description: ARN of the call-handler dead-letter queue
+    Value: !GetAtt CallHandlerDLQ.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-CallHandlerDLQArn'
+
+  MenuLoaderDLQArn:
+    Description: ARN of the menu-loader dead-letter queue
+    Value: !GetAtt MenuLoaderDLQ.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-MenuLoaderDLQArn'
+
+  SmokeTestDLQArn:
+    Description: ARN of the smoke-test dead-letter queue
+    Value: !GetAtt SmokeTestDLQ.Arn
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-SmokeTestDLQArn'

@@ -1,0 +1,127 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orderbot-au/schemas/order.json",
+  "title": "Order",
+  "description": "An order placed through the OrderBot AU voice ordering platform. Created when a caller confirms their order and persisted to DynamoDB.",
+  "type": "object",
+  "required": ["order_id", "tenant_id", "items", "total_amount_aud", "status", "created_at", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "description": "Globally unique identifier for this order in UUID v4 format.",
+      "format": "uuid",
+      "examples": ["f47ac10b-58cc-4372-a567-0e02b2c3d479"]
+    },
+    "tenant_id": {
+      "type": "string",
+      "description": "The restaurant tenant that received this order. References BusinessConfig.tenant_id.",
+      "minLength": 1
+    },
+    "session_id": {
+      "type": "string",
+      "description": "The telephony or conversation session ID from which this order originated (e.g. AWS Connect contact ID or Twilio call SID).",
+      "minLength": 1
+    },
+    "customer_name": {
+      "type": ["string", "null"],
+      "description": "The name the caller gave for the order. Null if the caller did not provide a name.",
+      "default": null
+    },
+    "customer_phone": {
+      "type": "string",
+      "description": "The callback phone number provided by the caller in E.164 format (e.g. '+61412345678').",
+      "pattern": "^\\+[1-9]\\d{6,14}$"
+    },
+    "items": {
+      "type": "array",
+      "description": "Ordered list of line items in this order. Must contain at least one item.",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/OrderLineItem"
+      }
+    },
+    "total_amount_aud": {
+      "type": "number",
+      "description": "Total order value in Australian dollars (AUD), inclusive of all modifier adjustments. Must equal the sum of all line item subtotals.",
+      "minimum": 0,
+      "examples": [42.50]
+    },
+    "status": {
+      "type": "string",
+      "description": "Current lifecycle status of the order.",
+      "enum": ["pending", "confirmed", "preparing", "ready", "delivered", "cancelled"]
+    },
+    "created_at": {
+      "type": "string",
+      "description": "ISO 8601 datetime (UTC) when the order was first created (i.e. when the caller confirmed the order).",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "description": "ISO 8601 datetime (UTC) of the most recent status update to this order.",
+      "format": "date-time"
+    },
+    "model_id_used": {
+      "type": "string",
+      "description": "The Bedrock model ID that handled the call and generated this order (e.g. 'anthropic.claude-3-haiku-20240307-v1:0'). Used for cost attribution and quality analysis.",
+      "minLength": 1
+    },
+    "call_duration_seconds": {
+      "type": ["number", "null"],
+      "description": "Total duration of the phone call in seconds. Null if the duration could not be determined.",
+      "minimum": 0,
+      "default": null
+    },
+    "notes": {
+      "type": ["string", "null"],
+      "description": "Free-text notes added during the call (e.g. dietary substitution requests, delivery instructions, kitchen notes).",
+      "default": null
+    }
+  },
+  "definitions": {
+    "OrderLineItem": {
+      "type": "object",
+      "title": "OrderLineItem",
+      "description": "A single line item within an order, representing one menu item at a specific quantity with selected modifiers.",
+      "required": ["item_id", "name", "quantity", "unit_price_aud", "subtotal_aud"],
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "type": "string",
+          "description": "The menu item ID from the BusinessConfig (e.g. 'butter-chicken', 'margherita'). References MenuItem.id.",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "The display name of the item as it should appear on the order receipt or SMS (e.g. 'Margherita — Large').",
+          "minLength": 1
+        },
+        "quantity": {
+          "type": "integer",
+          "description": "Number of units of this line item ordered.",
+          "minimum": 1
+        },
+        "unit_price_aud": {
+          "type": "number",
+          "description": "Price per unit in AUD after applying all modifier adjustments (e.g. base price + size surcharge + topping adjustments).",
+          "minimum": 0
+        },
+        "modifiers": {
+          "type": "array",
+          "description": "List of modifier IDs selected for this line item (e.g. ['size-large', 'topping-mushroom', 'topping-olives']). References MenuModifier.id.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "subtotal_aud": {
+          "type": "number",
+          "description": "Total price for this line item in AUD: unit_price_aud × quantity.",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

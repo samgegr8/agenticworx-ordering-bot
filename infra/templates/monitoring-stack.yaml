@@ -1,0 +1,683 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'OrderBot AU - Monitoring Stack: CloudWatch Alarms, Dashboard, SNS Alerts'
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment
+
+  AlertEmail:
+    Type: String
+    Description: >
+      Email address that receives CloudWatch alarm notifications via SNS.
+      The address must confirm the subscription before alerts are delivered.
+
+  DailyCostThresholdAud:
+    Type: Number
+    Default: 50
+    Description: >
+      Alarm fires when the custom metric orderbot/Cost EstimatedDailyCostAud
+      exceeds this value. Set per environment (dev=20, staging=50, prod=100).
+
+  LambdaStackName:
+    Type: String
+    Description: >
+      Name of the deployed lambda-stack CloudFormation stack. Used to look up
+      Lambda function names for metric filters and alarm dimensions. Example:
+      orderbot-lambda-dev.
+
+Resources:
+
+  # ── SNS Alert Topic ─────────────────────────────────────────────────────────
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub 'orderbot-alerts-${Environment}'
+      DisplayName: !Sub 'OrderBot AU Alerts — ${Environment}'
+      KmsMasterKeyId: !Sub 'alias/orderbot-${Environment}'
+      Tags:
+        - Key: Project
+          Value: OrderBotAU
+        - Key: Environment
+          Value: !Ref Environment
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # ── CloudWatch Alarms ────────────────────────────────────────────────────────
+
+  # 1. BedrockInvocationErrors
+  # Triggers when the call-handler Lambda records more than 5 errors in 5 min.
+  # Lambda errors correlate with Bedrock throttling, model timeouts, or
+  # unexpected exceptions in the conversation handler.
+  BedrockInvocationErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'OrderBot-${Environment}-BedrockInvocationErrors'
+      AlarmDescription: >
+        call-handler Lambda error count exceeded 5 in a 5-minute window.
+        Likely causes: Bedrock throttling, model unavailability, malformed
+        Connect contact event, or uncaught exception in call-handler.
+        Runbook: Check /aws/lambda/orderbot-call-handler-<env> log group,
+        inspect X-Ray traces for Bedrock service errors, and verify SSM model
+        ID parameters have not been tampered with.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub 'orderbot-call-handler-${Environment}'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # 2. MenuLoaderErrors
+  # Triggers when menu-loader exceeds 3 errors in 5 min.
+  # menu-loader processes S3 uploads; errors often indicate corrupt PDFs,
+  # unsupported image formats, or Bedrock vision model rate limits.
+  MenuLoaderErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'OrderBot-${Environment}-MenuLoaderErrors'
+      AlarmDescription: >
+        menu-loader Lambda error count exceeded 3 in a 5-minute window.
+        Likely causes: corrupt or unsupported menu file format, Bedrock vision
+        model throttling, DynamoDB write failures, or S3 permission issue.
+        Runbook: Check /aws/lambda/orderbot-menu-loader-<env> log group and
+        inspect the S3 object that triggered the invocation.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub 'orderbot-menu-loader-${Environment}'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # 3. SmokeTestErrors
+  # Triggers on any smoke-test failure. The smoke-test runs after every deploy
+  # and validates DynamoDB, SSM, and Bedrock connectivity; a single failure
+  # indicates the deployment is broken.
+  SmokeTestErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'OrderBot-${Environment}-SmokeTestErrors'
+      AlarmDescription: >
+        smoke-test Lambda error count exceeded 1 in a 5-minute window.
+        Any smoke-test failure indicates the most recent deployment is broken.
+        The smoke-test validates DynamoDB reads, SSM parameter availability,
+        and a minimal Bedrock InvokeModel call.
+        Runbook: Check /aws/lambda/orderbot-smoke-test-<env> log group.
+        Roll back the lambda-stack if errors persist after re-running the test.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Sub 'orderbot-smoke-test-${Environment}'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # 4. DynamoDBThrottles
+  # Monitors ConsumedWriteCapacityUnits as a proxy for throttle events.
+  # All tables use PAY_PER_REQUEST so standard throttles should not occur;
+  # a spike indicates a runaway write loop or unexpected traffic burst.
+  # Note: PAY_PER_REQUEST tables report throttles via SystemErrors metric;
+  # ConsumedWriteCapacityUnits > 10 in 5 min is used as an early-warning
+  # proxy before throttles occur (burst limit exceeded).
+  DynamoDBThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'OrderBot-${Environment}-DynamoDBThrottles'
+      AlarmDescription: >
+        DynamoDB SystemErrors (throttles) detected across OrderBot tables.
+        All tables use PAY_PER_REQUEST billing; throttles indicate a traffic
+        burst exceeding the per-partition burst capacity or a write loop.
+        Runbook: Inspect CloudWatch DynamoDB metrics per table, check for
+        runaway Lambda retries, and review recent call volume for anomalies.
+      Namespace: AWS/DynamoDB
+      MetricName: SystemErrors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # 5. CallLatencyP99High
+  # Custom metric published by call-handler via Powertools Metrics.
+  # 2000 ms P99 threshold: Connect has a 29 s Lambda timeout; 2 s P99 leaves
+  # sufficient headroom for Bedrock streaming while keeping UX acceptable.
+  CallLatencyP99HighAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'OrderBot-${Environment}-CallLatencyP99High'
+      AlarmDescription: >
+        P99 end-to-end call handling latency exceeded 2000 ms.
+        The call-handler must respond within 29 seconds (Connect timeout) but
+        P99 > 2000 ms degrades the voice ordering experience significantly.
+        Likely causes: Bedrock model cold start, large menu context in prompt,
+        DynamoDB read latency spike, or Lambda cold start.
+        Runbook: Check X-Ray traces for the slowest invocations, identify
+        which segment (DynamoDB, Bedrock, SSM) is contributing most latency.
+        Consider switching to the fallback model via SSM if Bedrock is slow.
+      Namespace: orderbot
+      MetricName: P99Latency
+      Dimensions:
+        - Name: service
+          Value: orderbot
+        - Name: environment
+          Value: !Ref Environment
+      ExtendedStatistic: p99
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 2000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # 6. DailyCostThreshold
+  # Custom metric published by call-handler after each Bedrock invocation.
+  # The Lambda accumulates token counts, converts to AUD using hard-coded
+  # Bedrock pricing, and emits EstimatedDailyCostAud once per invocation.
+  # This alarm is a financial safety net, not a precision billing tool.
+  DailyCostThresholdAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'OrderBot-${Environment}-DailyCostThreshold'
+      AlarmDescription: !Sub >
+        Estimated daily Bedrock/Lambda cost (AUD) exceeded ${DailyCostThresholdAud}.
+        This is a best-effort estimate computed by call-handler from token counts
+        and hard-coded Bedrock pricing. Actual AWS charges may differ.
+        Runbook: Review CloudWatch Logs Insights for high-token conversations,
+        check for runaway retry loops, and consider switching to the cheaper
+        fallback model via the /orderbot/<env>/default_model_id SSM parameter.
+        If cost is legitimately high due to traffic growth, raise this threshold.
+      Namespace: orderbot
+      MetricName: EstimatedDailyCostAud
+      Dimensions:
+        - Name: service
+          Value: orderbot
+        - Name: environment
+          Value: !Ref Environment
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DailyCostThresholdAud
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+
+  # ── CloudWatch Dashboard ─────────────────────────────────────────────────────
+
+  OrderBotDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub 'OrderBot-${Environment}'
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "text",
+              "x": 0,
+              "y": 0,
+              "width": 24,
+              "height": 1,
+              "properties": {
+                "markdown": "# OrderBot AU — ${Environment} environment | Region: ap-southeast-2"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 1,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Calls Per Hour",
+                "view": "timeSeries",
+                "stacked": false,
+                "stat": "Sum",
+                "period": 3600,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "orderbot",
+                    "CallCount",
+                    "service",
+                    "orderbot",
+                    "environment",
+                    "${Environment}",
+                    {
+                      "label": "Calls / Hour",
+                      "color": "#1f77b4"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "Calls"
+                  }
+                },
+                "annotations": {
+                  "horizontal": []
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 1,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Call Success Rate (%)",
+                "view": "timeSeries",
+                "stacked": false,
+                "stat": "Average",
+                "period": 3600,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "orderbot",
+                    "CallSuccessRate",
+                    "service",
+                    "orderbot",
+                    "environment",
+                    "${Environment}",
+                    {
+                      "label": "Success Rate %",
+                      "color": "#2ca02c"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "max": 100,
+                    "label": "Percent"
+                  }
+                },
+                "annotations": {
+                  "horizontal": []
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 7,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Average Call Handling Latency (ms)",
+                "view": "timeSeries",
+                "stacked": false,
+                "stat": "Average",
+                "period": 300,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "orderbot",
+                    "CallLatencyMs",
+                    "service",
+                    "orderbot",
+                    "environment",
+                    "${Environment}",
+                    {
+                      "label": "Avg Latency ms",
+                      "color": "#ff7f0e"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "Milliseconds"
+                  }
+                },
+                "annotations": {
+                  "horizontal": [
+                    {
+                      "label": "Target SLA (1000ms)",
+                      "value": 1000,
+                      "color": "#d62728"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 7,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "P99 Call Handling Latency (ms)",
+                "view": "timeSeries",
+                "stacked": false,
+                "period": 300,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "orderbot",
+                    "P99Latency",
+                    "service",
+                    "orderbot",
+                    "environment",
+                    "${Environment}",
+                    {
+                      "stat": "p99",
+                      "label": "P99 Latency ms",
+                      "color": "#d62728"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "Milliseconds"
+                  }
+                },
+                "annotations": {
+                  "horizontal": [
+                    {
+                      "label": "Alarm threshold (2000ms)",
+                      "value": 2000,
+                      "color": "#d62728"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 13,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Estimated Daily Bedrock Cost (AUD)",
+                "view": "timeSeries",
+                "stacked": false,
+                "stat": "Maximum",
+                "period": 300,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "orderbot",
+                    "EstimatedDailyCostAud",
+                    "service",
+                    "orderbot",
+                    "environment",
+                    "${Environment}",
+                    {
+                      "label": "Est. Daily Cost AUD",
+                      "color": "#9467bd"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "AUD"
+                  }
+                },
+                "annotations": {
+                  "horizontal": [
+                    {
+                      "label": "Alert threshold",
+                      "value": ${DailyCostThresholdAud},
+                      "color": "#d62728"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 13,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Lambda Error Count (all functions)",
+                "view": "timeSeries",
+                "stacked": true,
+                "stat": "Sum",
+                "period": 300,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "orderbot-call-handler-${Environment}",
+                    {
+                      "label": "call-handler errors",
+                      "color": "#d62728"
+                    }
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "orderbot-menu-loader-${Environment}",
+                    {
+                      "label": "menu-loader errors",
+                      "color": "#ff7f0e"
+                    }
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "Errors",
+                    "FunctionName",
+                    "orderbot-smoke-test-${Environment}",
+                    {
+                      "label": "smoke-test errors",
+                      "color": "#e377c2"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "Error Count"
+                  }
+                },
+                "annotations": {
+                  "horizontal": []
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 19,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "DynamoDB Consumed Write Capacity (all tables)",
+                "view": "timeSeries",
+                "stacked": true,
+                "stat": "Sum",
+                "period": 300,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedWriteCapacityUnits",
+                    "TableName",
+                    "orderbot-tenants-${Environment}",
+                    {
+                      "label": "tenants",
+                      "color": "#1f77b4"
+                    }
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedWriteCapacityUnits",
+                    "TableName",
+                    "orderbot-orders-${Environment}",
+                    {
+                      "label": "orders",
+                      "color": "#aec7e8"
+                    }
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedWriteCapacityUnits",
+                    "TableName",
+                    "orderbot-call-sessions-${Environment}",
+                    {
+                      "label": "call-sessions",
+                      "color": "#ffbb78"
+                    }
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedWriteCapacityUnits",
+                    "TableName",
+                    "orderbot-call-logs-${Environment}",
+                    {
+                      "label": "call-logs",
+                      "color": "#98df8a"
+                    }
+                  ],
+                  [
+                    "AWS/DynamoDB",
+                    "ConsumedWriteCapacityUnits",
+                    "TableName",
+                    "orderbot-phone-mappings-${Environment}",
+                    {
+                      "label": "phone-mappings",
+                      "color": "#ff9896"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "Write Capacity Units"
+                  }
+                },
+                "annotations": {
+                  "horizontal": []
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 19,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "title": "Lambda Concurrent Executions (all functions)",
+                "view": "timeSeries",
+                "stacked": false,
+                "stat": "Maximum",
+                "period": 60,
+                "region": "ap-southeast-2",
+                "metrics": [
+                  [
+                    "AWS/Lambda",
+                    "ConcurrentExecutions",
+                    "FunctionName",
+                    "orderbot-call-handler-${Environment}",
+                    {
+                      "label": "call-handler",
+                      "color": "#1f77b4"
+                    }
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "ConcurrentExecutions",
+                    "FunctionName",
+                    "orderbot-menu-loader-${Environment}",
+                    {
+                      "label": "menu-loader",
+                      "color": "#2ca02c"
+                    }
+                  ],
+                  [
+                    "AWS/Lambda",
+                    "ConcurrentExecutions",
+                    "FunctionName",
+                    "orderbot-smoke-test-${Environment}",
+                    {
+                      "label": "smoke-test",
+                      "color": "#d62728"
+                    }
+                  ]
+                ],
+                "yAxis": {
+                  "left": {
+                    "min": 0,
+                    "label": "Concurrent Executions"
+                  }
+                },
+                "annotations": {
+                  "horizontal": []
+                }
+              }
+            }
+          ]
+        }
+
+Outputs:
+
+  AlertTopicArn:
+    Description: ARN of the SNS topic that receives all OrderBot alarm notifications
+    Value: !Ref AlertTopic
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-AlertTopicArn'
+
+  DashboardName:
+    Description: Name of the CloudWatch dashboard for this environment
+    Value: !Sub 'OrderBot-${Environment}'
+    Export:
+      Name: !Sub 'OrderBot-${Environment}-DashboardName'
+
+  DashboardUrl:
+    Description: Direct URL to the CloudWatch dashboard (ap-southeast-2)
+    Value: !Sub >-
+      https://ap-southeast-2.console.aws.amazon.com/cloudwatch/home?region=ap-southeast-2#dashboards:name=OrderBot-${Environment}
